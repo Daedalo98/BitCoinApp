@@ -1,0 +1,36 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <title>Bitcoin Open Map</title>
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+
+  <!-- MapLibre CSS -->
+  <link
+    rel="stylesheet"
+    href="https://unpkg.com/maplibre-gl@latest/dist/maplibre-gl.css"
+  />
+
+  <!-- Stili personalizzati -->
+  <link rel="stylesheet" href="style.css" />
+</head>
+<body>
+  <div id="controls">
+    <input
+      id="search-input"
+      type="text"
+      placeholder="Cerca luogo (es. Torino, Italia)"
+    />
+    <button id="search-btn">Cerca</button>
+    <button id="find-stores-btn">Trova negozi Bitcoin vicino al centro</button>
+    <span id="status"></span>
+  </div>
+
+  <div id="map"></div>
+
+  <!-- MapLibre JS -->
+  <script src="https://unpkg.com/maplibre-gl@latest/dist/maplibre-gl.js"></script>
+  <!-- Il nostro JS -->
+  <script src="main.js"></script>
+</body>
+</html>
