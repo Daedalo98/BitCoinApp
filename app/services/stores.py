@@ -1,92 +1,102 @@
+# app/services/stores.py
+import math
+from typing import List, Dict, Any
+
 import httpx
-from typing import List
-from math import radians, sin, cos, asin, sqrt
 
-from app.config import settings
-from app.models import Store, StoreSearchResponse
+from app.config import Settings
+from app.models import Store, StoresResponse
 
 
-def build_overpass_query(lat: float, lon: float, radius_m: int) -> str:
-    # Filter: payment:bitcoin=yes
+def _haversine_distance_m(lat1: float, lon1: float, lat2: float, lon2: float) -> float:
+    """Return distance in meters between two WGS84 points."""
+    R = 6371000.0  # Earth radius in meters
+    phi1 = math.radians(lat1)
+    phi2 = math.radians(lat2)
+    d_phi = math.radians(lat2 - lat1)
+    d_lambda = math.radians(lon2 - lon1)
+
+    a = (
+        math.sin(d_phi / 2) ** 2
+        + math.cos(phi1) * math.cos(phi2) * math.sin(d_lambda / 2) ** 2
+    )
+    c = 2 * math.atan2(math.sqrt(a), math.sqrt(1 - a))
+    return R * c
+
+
+def _build_overpass_query(lat: float, lon: float, radius_m: int) -> str:
+    """
+    Build an Overpass QL query that finds nodes/ways/relations
+    with payment:bitcoin=yes around (lat, lon) within radius_m meters.
+    """
     query = f"""
-    [out:json];
+    [out:json][timeout:25];
     (
-      node
-        ["payment:bitcoin"="yes"]
-        (around:{radius_m},{lat},{lon});
-      way
-        ["payment:bitcoin"="yes"]
-        (around:{radius_m},{lat},{lon});
-      relation
-        ["payment:bitcoin"="yes"]
-        (around:{radius_m},{lat},{lon});
+      node["payment:bitcoin"="yes"](around:{radius_m},{lat},{lon});
+      way["payment:bitcoin"="yes"](around:{radius_m},{lat},{lon});
+      relation["payment:bitcoin"="yes"](around:{radius_m},{lat},{lon});
     );
-    out center;
+    out center tags;
     """
     return query.strip()
 
 
-def haversine_distance_m(lat1, lon1, lat2, lon2) -> float:
-    # Earth radius in meters
-    R = 6371000.0
-    phi1, phi2 = radians(lat1), radians(lat2)
-    dphi = radians(lat2 - lat1)
-    dlambda = radians(lon2 - lon1)
+async def search_stores(
+    lat: float, lon: float, radius_m: int, settings: Settings
+) -> StoresResponse:
+    query = _build_overpass_query(lat, lon, radius_m)
+    headers = {"User-Agent": settings.user_agent}
 
-    a = sin(dphi / 2) ** 2 + cos(phi1) * cos(phi2) * sin(dlambda / 2) ** 2
-    c = 2 * asin(sqrt(a))
-    return R * c
-
-
-async def search_stores(lat: float, lon: float, radius_m: int) -> StoreSearchResponse:
-    query = build_overpass_query(lat, lon, radius_m)
-
-    async with httpx.AsyncClient(timeout=25.0) as client:
+    async with httpx.AsyncClient(timeout=30.0) as client:
         resp = await client.post(
-            settings.OVERPASS_URL,
+            settings.overpass_url,
             data={"data": query},
-            headers={"User-Agent": "FLOSS bitcoin map backend"},
+            headers=headers,
         )
         resp.raise_for_status()
         data = resp.json()
 
-    elements = data.get("elements", [])
+    elements: List[Dict[str, Any]] = data.get("elements", [])
     stores: List[Store] = []
 
     for el in elements:
-        osm_type = el.get("type")
-        osm_id = el.get("id")
+        el_type = el.get("type")  # node/way/relation
+        el_id = el.get("id")
+        tags: Dict[str, Any] = el.get("tags", {})
 
-        if osm_type == "node":
-            el_lat = el["lat"]
-            el_lon = el["lon"]
+        # Get coordinates: nodes have lat/lon; ways/relations may have "center"
+        if "lat" in el and "lon" in el:
+            lat_el = float(el["lat"])
+            lon_el = float(el["lon"])
+        elif "center" in el and "lat" in el["center"] and "lon" in el["center"]:
+            lat_el = float(el["center"]["lat"])
+            lon_el = float(el["center"]["lon"])
         else:
-            center = el.get("center")
-            if not center:
-                continue
-            el_lat = center["lat"]
-            el_lon = center["lon"]
+            # skip elements without coordinates
+            continue
 
-        tags = el.get("tags", {}) or {}
+        distance_m = _haversine_distance_m(lat, lon, lat_el, lon_el)
+        store_id = f"{el_type}/{el_id}" if el_type and el_id is not None else str(
+            el_id
+        )
         name = tags.get("name")
-
-        dist = haversine_distance_m(lat, lon, el_lat, el_lon)
 
         stores.append(
             Store(
-                id=f"{osm_type}/{osm_id}",
+                id=store_id,
                 name=name,
-                lat=el_lat,
-                lon=el_lon,
-                osm_type=osm_type,
-                distance_m=dist,
+                lat=lat_el,
+                lon=lon_el,
+                osm_type=el_type or "unknown",
+                distance_m=distance_m,
                 tags=tags,
             )
         )
 
-    stores.sort(key=lambda s: (s.distance_m or 0.0))
+    # Sort stores by distance
+    stores.sort(key=lambda s: s.distance_m)
 
-    return StoreSearchResponse(
+    return StoresResponse(
         center_lat=lat,
         center_lon=lon,
         radius_m=radius_m,

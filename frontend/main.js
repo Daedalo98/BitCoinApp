@@ -1,36 +1,29 @@
-// URL del backend FastAPI
-const BACKEND_BASE_URL = "http://127.0.0.1:8000";
+// frontend/main.js
 
-const statusEl = document.getElementById("status");
-const searchInput = document.getElementById("search-input");
-const searchBtn = document.getElementById("search-btn");
-const findStoresBtn = document.getElementById("find-stores-btn");
+const BACKEND_URL = "http://127.0.0.1:8000";
 
-// Crea la mappa MapLibre
-// Centro iniziale: Torino
 const map = new maplibregl.Map({
   container: "map",
-  style: "https://demotiles.maplibre.org/style.json", // stile libero basato su OSM
-  center: [7.6869, 45.0703], // [lon, lat]
-  zoom: 12
+  style: "https://demotiles.maplibre.org/style.json",
+  center: [7.6869, 45.0703], // Torino-ish default
+  zoom: 12,
 });
 
-// Aggiungi controlli di zoom/rotazione
 map.addControl(new maplibregl.NavigationControl(), "top-right");
 
-// Manteniamo la lista dei marker per poterli cancellare quando facciamo una nuova ricerca
+const searchInput = document.getElementById("search-input");
+const btnSearch = document.getElementById("btn-search");
+const btnStores = document.getElementById("btn-stores");
+const statusEl = document.getElementById("status");
+
+// Keep track of markers so we can clear them
 let storeMarkers = [];
 
-/**
- * Imposta un messaggio di stato (sopra la mappa)
- */
-function setStatus(message) {
-  statusEl.textContent = message || "";
+// Helpers
+function setStatus(msg) {
+  statusEl.textContent = msg || "";
 }
 
-/**
- * Pulisce i marker dei negozi dalla mappa
- */
 function clearStoreMarkers() {
   for (const m of storeMarkers) {
     m.remove();
@@ -38,78 +31,79 @@ function clearStoreMarkers() {
   storeMarkers = [];
 }
 
-/**
- * Chiama il backend /geocode e centra la mappa
- */
-async function searchLocation() {
-  const q = searchInput.value.trim();
-  if (!q) {
-    setStatus("Inserisci un luogo da cercare.");
-    return;
-  }
+// Search by text -> /geocode
+async function doSearch() {
+  const query = searchInput.value.trim();
+  if (!query) return;
 
+  setStatus("Cerco posizione...");
   try {
-    setStatus("Cerco posizione...");
-    const url = `${BACKEND_BASE_URL}/geocode?query=${encodeURIComponent(q)}`;
-    const resp = await fetch(url);
-    if (!resp.ok) {
-      throw new Error(`Geocode error: HTTP ${resp.status}`);
-    }
+    const url = new URL(BACKEND_URL + "/geocode");
+    url.searchParams.set("query", query);
+    url.searchParams.set("limit", "5");
+
+    const resp = await fetch(url.toString());
+    if (!resp.ok) throw new Error(`HTTP ${resp.status}`);
     const results = await resp.json();
 
     if (!results.length) {
-      setStatus("Nessun risultato trovato.");
+      setStatus("Nessun risultato.");
       return;
     }
 
     const first = results[0];
-    const lat = first.lat;
     const lon = first.lon;
+    const lat = first.lat;
 
-    map.flyTo({ center: [lon, lat], zoom: 13 });
-    setStatus(`Trovato: ${first.display_name}`);
+    map.flyTo({ center: [lon, lat], zoom: 14 });
+    setStatus(first.display_name);
   } catch (err) {
     console.error(err);
-    setStatus("Errore durante la geocodifica.");
+    setStatus("Errore nella geocodifica.");
   }
 }
 
-/**
- * Chiama il backend /stores usando il centro della mappa
- */
-async function findStoresNearCenter() {
-  const center = map.getCenter();
-  const lon = center.lng;
+// Fetch stores near center -> /stores
+async function doFetchStores() {
+  const center = map.getCenter(); // {lng, lat}
   const lat = center.lat;
-  const radiusM = 5000; // raggio in metri
+  const lon = center.lng;
+  const radius = 5000; // meters, as in README example
+
+  setStatus("Cerco negozi Bitcoin...");
+  clearStoreMarkers();
 
   try {
-    setStatus("Cerco negozi Bitcoin...");
-    const url = `${BACKEND_BASE_URL}/stores?lat=${lat}&lon=${lon}&radius_m=${radiusM}`;
-    const resp = await fetch(url);
-    if (!resp.ok) {
-      throw new Error(`Stores error: HTTP ${resp.status}`);
-    }
+    const url = new URL(BACKEND_URL + "/stores");
+    url.searchParams.set("lat", lat.toString());
+    url.searchParams.set("lon", lon.toString());
+    url.searchParams.set("radius_m", radius.toString());
 
+    const resp = await fetch(url.toString());
+    if (!resp.ok) throw new Error(`HTTP ${resp.status}`);
     const data = await resp.json();
+
     const stores = data.stores || [];
-
-    clearStoreMarkers();
-
     if (!stores.length) {
-      setStatus("Nessun negozio trovato in zona.");
+      setStatus("Nessun negozio trovato in questa zona.");
       return;
     }
 
-    // Aggiungi marker per ogni negozio
     for (const s of stores) {
-      const marker = new maplibregl.Marker()
+      const markerEl = document.createElement("div");
+      markerEl.className = "store-marker";
+      markerEl.style.width = "10px";
+      markerEl.style.height = "10px";
+      markerEl.style.borderRadius = "50%";
+      markerEl.style.background = "#f90";
+
+      const marker = new maplibregl.Marker(markerEl)
         .setLngLat([s.lon, s.lat])
         .setPopup(
           new maplibregl.Popup({ offset: 25 }).setHTML(`
             <strong>${s.name || "Senza nome"}</strong><br/>
             ID: ${s.id}<br/>
-            Distanza: ${s.distance_m ? s.distance_m.toFixed(0) + " m" : "N/A"}
+            Distanza: ${s.distance_m.toFixed(0)} m
           `)
         )
         .addTo(map);
@@ -120,16 +114,13 @@ async function findStoresNearCenter() {
     setStatus(`Trovati ${stores.length} negozi Bitcoin.`);
   } catch (err) {
     console.error(err);
-    setStatus("Errore durante la ricerca dei negozi.");
+    setStatus("Errore nel recupero dei negozi.");
   }
 }
 
-// Event handlers
-searchBtn.addEventListener("click", searchLocation);
+// Wire events
+btnSearch.addEventListener("click", doSearch);
+btnStores.addEventListener("click", doFetchStores);
 searchInput.addEventListener("keydown", (e) => {
-  if (e.key === "Enter") {
-    searchLocation();
-  }
+  if (e.key === "Enter") doSearch();
 });
-
-findStoresBtn.addEventListener("click", findStoresNearCenter);

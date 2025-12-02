@@ -1,18 +1,29 @@
-from pydantic_settings import BaseSettings
-from pydantic import AnyHttpUrl
+# app/config.py
+import os
+from functools import lru_cache
+from pydantic import BaseModel
 
 
-class Settings(BaseSettings):
-    # Public OSM endpoints by default; can be overridden by self-hosted services.
-    NOMINATIM_URL: AnyHttpUrl = "https://nominatim.openstreetmap.org/search"
-    OVERPASS_URL: AnyHttpUrl = "https://overpass-api.de/api/interpreter"
+class Settings(BaseModel):
+    app_name: str = "Bitcoin Open Map"
+    version: str = "0.1.0"
 
-    # App metadata
-    APP_NAME: str = "Bitcoin Open Map Backend"
-    APP_VERSION: str = "0.1.0"
+    nominatim_url: str = os.getenv(
+        "NOMINATIM_URL",
+        "https://nominatim.openstreetmap.org/search",
+    )
+    overpass_url: str = os.getenv(
+        "OVERPASS_URL",
+        "https://overpass-api.de/api/interpreter",
+    )
 
-    class Config:
-        env_file = ".env"
+    # Overpass / Nominatim like a decent User-Agent
+    user_agent: str = os.getenv(
+        "HTTP_USER_AGENT",
+        "bitcoin-open-map/0.1.0 (self-hosted; contact: you@example.com)",
+    )
 
 
-settings = Settings()
+@lru_cache
+def get_settings() -> Settings:
+    return Settings()
